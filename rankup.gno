@@ -261,6 +261,62 @@ func (h *Hunter) rollDay(day int64) {
 	}
 }
 
+// firstWord returns the first word of s, so form labels like
+// "Hard (50 XP)" or "INT - study / code" parse to "Hard" / "INT".
+func firstWord(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, " -("); i > 0 {
+		s = s[:i]
+	}
+	return strings.ToLower(s)
+}
+
+func parseClass(s string) int {
+	w := firstWord(s)
+	for i, n := range classNames {
+		if w == strings.ToLower(n) || w == strconv.Itoa(i) {
+			return i
+		}
+	}
+	panic("[SYSTEM] Class must be Fighter, Mage, Assassin, Healer or Ranger (or 0-4).")
+}
+
+func parseDifficulty(s string) int {
+	switch firstWord(s) {
+	case "1", "easy":
+		return 1
+	case "2", "medium":
+		return 2
+	case "3", "hard":
+		return 3
+	}
+	panic("[SYSTEM] Difficulty must be Easy, Medium or Hard (or 1-3).")
+}
+
+func parseStat(s string) int {
+	w := firstWord(s)
+	for i, n := range statNames {
+		if w == strings.ToLower(n) || w == strconv.Itoa(i) {
+			return i
+		}
+	}
+	panic("[SYSTEM] Stat must be STR, INT, AGI, VIT or SEN (or 0-4).")
+}
+
+// parseQuestRef reads a quest ID from "3", "#3" or "#3 Call mum".
+func parseQuestRef(s string) int {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "#")
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	id, err := strconv.Atoi(s[:end])
+	if end == 0 || err != nil {
+		panic("[SYSTEM] Quest not found.")
+	}
+	return id
+}
+
 // callerOf returns the direct caller of a crossing function, guarded by
 // cur.IsCurrent() as the Gno security guide recommends.
 func callerOf(cur realm) address {
@@ -378,17 +434,18 @@ func (g *Guild) isMember(addr address) bool {
 
 // Awaken registers the caller as an E-Rank Hunter.
 // name: 3-24 chars (letters, digits, space, - _ .).
-// class: 0=Fighter, 1=Mage, 2=Assassin, 3=Healer, 4=Ranger.
-func Awaken(cur realm, name string, class int) string {
+// class: Fighter, Mage, Assassin, Healer, Ranger (or 0-4).
+func Awaken(cur realm, name string, class string) string {
 	caller := callerOf(cur)
+	return awaken(caller, name, parseClass(class))
+}
+
+func awaken(caller address, name string, class int) string {
 	if getHunter(caller) != nil {
 		panic("[SYSTEM] You have already awakened.")
 	}
 	if !validName(name, 3, 24) {
 		panic("[SYSTEM] Name must be 3-24 chars: letters, digits, space, - _ .")
-	}
-	if class < 0 || class >= numClasses {
-		panic("[SYSTEM] Class must be 0-4 (Fighter, Mage, Assassin, Healer, Ranger).")
 	}
 	h := &Hunter{
 		Addr:       caller,
@@ -408,19 +465,17 @@ func Awaken(cur realm, name string, class int) string {
 }
 
 // AddQuest adds a real-life task to your quest list. Returns the quest ID.
-// difficulty: 1=easy (10), 2=medium (25), 3=hard (50).
-// stat: 0=STR body, 1=INT study, 2=AGI errands, 3=VIT health, 4=SEN create/social.
-func AddQuest(cur realm, title string, difficulty int, stat int) int {
+// difficulty: Easy (10), Medium (25), Hard (50) — or 1, 2, 3.
+// stat: STR body, INT study, AGI errands, VIT health, SEN create/social — or 0-4.
+func AddQuest(cur realm, title string, difficulty string, stat string) int {
 	h := mustHunter(callerOf(cur))
+	return addQuest(h, title, parseDifficulty(difficulty), parseStat(stat))
+}
+
+func addQuest(h *Hunter, title string, difficulty int, stat int) int {
 	title = strings.TrimSpace(title)
 	if !validText(title, 3, 80) {
 		panic("[SYSTEM] Quest title must be 3-80 characters.")
-	}
-	if difficulty < 1 || difficulty > 3 {
-		panic("[SYSTEM] Difficulty must be 1, 2 or 3.")
-	}
-	if stat < 0 || stat >= numStats {
-		panic("[SYSTEM] Stat must be 0-4 (STR, INT, AGI, VIT, SEN).")
 	}
 	if len(h.OpenQuests) >= MaxOpenQuests {
 		panic("[SYSTEM] Quest log full (20 open). Complete or abandon one first.")
@@ -440,9 +495,14 @@ func AddQuest(cur realm, title string, difficulty int, stat int) int {
 }
 
 // CompleteQuest marks your open quest done and applies XP, stats, streak
-// and Gate damage. proof is an optional note (max 140 chars).
-func CompleteQuest(cur realm, questID int, proof string) string {
+// and Gate damage. quest is the quest ID ("3" or "#3 Call mum").
+// proof is an optional note (max 140 chars).
+func CompleteQuest(cur realm, quest string, proof string) string {
 	h := mustHunter(callerOf(cur))
+	return completeQuest(h, parseQuestRef(quest), proof)
+}
+
+func completeQuest(h *Hunter, questID int, proof string) string {
 	q := mustQuest(questID)
 	if q.Owner != h.Addr {
 		panic("[SYSTEM] This is not your quest.")
