@@ -8,8 +8,8 @@ System's Daily Quest, and team up in a Guild to defeat Gate bosses like the *Pro
 the *Deadline Dragon*. Every boss your Guild defeats leaves you an **Echo** — a permanent trophy that
 makes you stronger.
 
-**No website.** The realm's `Render()` pages on gnoweb *are* the app: System windows, XP and HP bars,
-leaderboards, and one-click action links that open your wallet.
+**No website.** The realm's `Render()` pages on gnoweb *are* the app: drawn SVG Status and Gate cards,
+gnoweb forms that call the realm directly, columns, alerts, leaderboards and one-click action buttons.
 
 | | |
 |---|---|
@@ -17,7 +17,7 @@ leaderboards, and one-click action links that open your wallet.
 | 🌐 Mainnet (`gnoland-1`) | `MAINNET_LINK` |
 | 📦 Realm path | `gno.land/r/g1e3fxkceuc297hdnzvfrn65jcdx6xfcylctjus4/rankup` |
 | 🎬 Demo video | `DEMO_LINK` |
-| ✅ Tests | 21 / 21 passing on the mainnet toolchain (`chain/mainnet`, v1.8.1) |
+| ✅ Tests | 22 / 22 passing on the mainnet toolchain (`chain/mainnet`, v1.8.1) |
 
 ---
 
@@ -60,13 +60,13 @@ How it differs from what's already on Gno.land:
 
 ## How to play
 
-Open the realm on gnoweb and connect your **Adena** wallet. Every action below is also a clickable link on the page.
+Open the realm on gnoweb and connect your **Adena** wallet. Every action below is a form or button on the page.
 
 | Step | What to do | Function |
 |---|---|---|
-| 1 | **Awaken** — choose a name and a class | `Awaken("Ayorinde", 1)` |
-| 2 | **Add a quest** — any real task | `AddQuest("Study Gno for 2 hours", 3, 1)` |
-| 3 | **Complete it** — add an optional proof note | `CompleteQuest(1, "finished chapter 3")` |
+| 1 | **Awaken** — choose a name and a class | `Awaken("Ayorinde", "Mage")` |
+| 2 | **Add a quest** — any real task | `AddQuest("Study Gno for 2 hours", "Hard", "INT")` |
+| 3 | **Complete it** — add an optional proof note | `CompleteQuest("1", "finished chapter 3")` |
 | 4 | **Do 3 quests today**, then claim the Daily Quest | `ClaimDailyReward()` |
 | 5 | **Create or join a Guild** — your quests now hit the Gate boss | `CreateGuild("Lagos Night Owls")` / `JoinGuild(1)` |
 | 6 | **Witness** a Guild mate's completed quest | `WitnessQuest(4)` |
@@ -75,7 +75,7 @@ Using `gnokey` instead of the web UI:
 
 ```bash
 gnokey maketx call -pkgpath "gno.land/r/<address>/rankup" -func "Awaken" \
-  -args "Ayorinde" -args "1" \
+  -args "Ayorinde" -args "Mage" \
   -gas-fee 20000ugnot -gas-wanted 10000000 \
   -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 mykey
 ```
@@ -192,9 +192,9 @@ Example Status window:
 
 | Function | Returns | Notes |
 |---|---|---|
-| `Awaken(name string, class int)` | `string` | One Hunter per address |
-| `AddQuest(title string, difficulty int, stat int)` | `int` quest ID | Max 20 open |
-| `CompleteQuest(questID int, proof string)` | `string` | Owner only, open only, max 10 per day |
+| `Awaken(name, class string)` | `string` | Class: Fighter, Mage, Assassin, Healer, Ranger (or 0-4). One Hunter per address |
+| `AddQuest(title, difficulty, stat string)` | `int` quest ID | Difficulty: Easy, Medium, Hard (or 1-3). Stat: STR, INT, AGI, VIT, SEN (or 0-4). Max 20 open |
+| `CompleteQuest(quest, proof string)` | `string` | Quest ID like "3" or "#3 Call mum". Owner only, open only, max 10 per day |
 | `AbandonQuest(questID int)` | `string` | No reward |
 | `ClaimDailyReward()` | `string` | Needs 3 completions today |
 | `CreateGuild(name string)` | `int` guild ID | Creator joins |
@@ -214,7 +214,7 @@ rankup/
 ├── gnomod.toml        # module path (set to your deployer address before deploy)
 ├── rankup.gno         # game state and every action
 ├── render.gno         # gnoweb pages: System windows, bars, tables, action links
-├── rankup_test.gno    # 21 tests
+├── rankup_test.gno    # 22 tests
 ├── README.md
 └── DEPLOY.md          # step-by-step testnet + mainnet deployment (Windows-friendly)
 ```
@@ -244,7 +244,7 @@ gno lint ./gno.land/r/rankup/rankup
 gno test -v ./gno.land/r/rankup/rankup
 ```
 
-Result: **21 passed, 0 failed.** Coverage includes:
+Result: **22 passed, 0 failed.** Coverage includes:
 
 - awaken + duplicate and invalid inputs
 - quest bounds and the 20-open cap
