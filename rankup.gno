@@ -388,3 +388,133 @@ func Awaken(cur realm, name string, class int) string {
 		panic("[SYSTEM] Name must be 3-24 chars: letters, digits, space, - _ .")
 	}
 	if class < 0 || class >= numClasses {
+		panic("[SYSTEM] Class must be 0-4 (Fighter, Mage, Assassin, Healer, Ranger).")
+	}
+	h := &Hunter{
+		Addr:       caller,
+		Name:       name,
+		Class:      class,
+		LastDay:    -1,
+		TodayDay:   today(),
+		ClaimedDay: -1,
+		JoinedDay:  today(),
+	}
+	for i := 0; i < numStats; i++ {
+		h.Stats[i] = 10
+	}
+	hunters.Set(caller.String(), h)
+	hunterOrder = append(hunterOrder, caller)
+	return "[SYSTEM] Awakening complete. Hunter registered. Class: " + classNames[class] + ". Rank: E. Level: 1."
+}
+
+// AddQuest adds a real-life task to your quest list. Returns the quest ID.
+// difficulty: 1=easy (10), 2=medium (25), 3=hard (50).
+// stat: 0=STR body, 1=INT study, 2=AGI errands, 3=VIT health, 4=SEN create/social.
+func AddQuest(cur realm, title string, difficulty int, stat int) int {
+	h := mustHunter(callerOf(cur))
+	title = strings.TrimSpace(title)
+	if !validText(title, 3, 80) {
+		panic("[SYSTEM] Quest title must be 3-80 characters.")
+	}
+	if difficulty < 1 || difficulty > 3 {
+		panic("[SYSTEM] Difficulty must be 1, 2 or 3.")
+	}
+	if stat < 0 || stat >= numStats {
+		panic("[SYSTEM] Stat must be 0-4 (STR, INT, AGI, VIT, SEN).")
+	}
+	if len(h.OpenQuests) >= MaxOpenQuests {
+		panic("[SYSTEM] Quest log full (20 open). Complete or abandon one first.")
+	}
+	questCount++
+	q := &Quest{
+		ID:         questCount,
+		Owner:      h.Addr,
+		Title:      title,
+		Difficulty: difficulty,
+		Stat:       stat,
+		Status:     QuestOpen,
+	}
+	quests.Set(padID(q.ID), q)
+	h.OpenQuests = append(h.OpenQuests, q.ID)
+	return q.ID
+}
+
+// CompleteQuest marks your open quest done and applies XP, stats, streak
+// and Gate damage. proof is an optional note (max 140 chars).
+func CompleteQuest(cur realm, questID int, proof string) string {
+	h := mustHunter(callerOf(cur))
+	q := mustQuest(questID)
+	if q.Owner != h.Addr {
+		panic("[SYSTEM] This is not your quest.")
+	}
+	if q.Status != QuestOpen {
+		panic("[SYSTEM] Quest is not open.")
+	}
+	proof = strings.TrimSpace(proof)
+	if !validText(proof, 0, MaxProofLen) {
+		panic("[SYSTEM] Proof note must be at most 140 characters.")
+	}
+	day := today()
+	h.rollDay(day)
+	if h.TodayCount >= MaxDailyCompletes {
+		panic("[SYSTEM] Daily limit reached (10 quests). Rest, Hunter. Return tomorrow.")
+	}
+
+	levelBefore := h.Level()
+
+	// damage = base + class affinity + echo power + streak bonus
+	dmg := baseDamage[q.Difficulty]
+	if classAffinity[h.Class] == q.Stat {
+		dmg += 5
+	}
+	echoPower := h.EchoCount
+	if echoPower > MaxEchoPower {
+		echoPower = MaxEchoPower
+	}
+	dmg += echoPower
+
+	streakMsg := ""
+	if h.LastDay != day { // first completion of this UTC day
+		if h.LastDay == day-1 {
+			h.Streak++
+		} else {
+			h.Streak = 1
+		}
+		if h.Streak > h.BestStreak {
+			h.BestStreak = h.Streak
+		}
+		bonus := h.Streak
+		if bonus > 5 {
+			bonus = 5
+		}
+		dmg += bonus * 2
+		h.LastDay = day
+		streakMsg = " Streak: " + strconv.Itoa(h.Streak) + " day(s)."
+	}
+
+	h.Stats[q.Stat] += q.Difficulty
+	h.XP += dmg
+	h.QuestsDone++
+	h.TodayCount++
+	h.OpenQuests = removeInt(h.OpenQuests, q.ID)
+	h.RecentDone = pushRecent(h.RecentDone, q.ID, MaxRecent)
+
+	q.Status = QuestDone
+	q.Proof = proof
+	q.Damage = dmg
+	q.DoneDay = day
+	totalCompleted++
+
+	msg := "[SYSTEM] Quest complete. +" + strconv.Itoa(dmg) + " XP. " +
+		statNames[q.Stat] + " +" + strconv.Itoa(q.Difficulty) + "." + streakMsg
+	msg += " Daily Quest: " + strconv.Itoa(minInt(h.TodayCount, DailyQuestTarget)) + "/" + strconv.Itoa(DailyQuestTarget) + "."
+
+	if h.GuildID != 0 {
+		g := mustGuild(h.GuildID)
+		g.Recent = pushRecent(g.Recent, q.ID, MaxRecent)
+		g.Damage += dmg
+		g.TotalDamage += dmg
+		hp := g.BossHP()
+		if g.Damage >= hp {
+			msg += clearGate(g)
+		} else {
