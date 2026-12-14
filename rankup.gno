@@ -518,3 +518,83 @@ func CompleteQuest(cur realm, questID int, proof string) string {
 		if g.Damage >= hp {
 			msg += clearGate(g)
 		} else {
+			msg += " Gate boss HP: " + strconv.Itoa(hp-g.Damage) + "/" + strconv.Itoa(hp) + "."
+		}
+	}
+
+	if h.Level() > levelBefore {
+		msg += " [SYSTEM] LEVEL UP! Level " + strconv.Itoa(h.Level()) + ". Rank: " + h.Rank() + "."
+	}
+	return msg
+}
+
+// clearGate pays every current member, extracts an Echo for each, and
+// opens the next, stronger Gate.
+func clearGate(g *Guild) string {
+	echo := "Echo of the " + g.BossName()
+	for _, m := range g.Members {
+		mh := getHunter(m)
+		if mh == nil {
+			continue
+		}
+		mh.XP += GateClearXP
+		mh.GatesCleared++
+		mh.EchoCount++
+		mh.Echoes = append(mh.Echoes, echo)
+		if len(mh.Echoes) > MaxEchoesListed {
+			mh.Echoes = mh.Echoes[len(mh.Echoes)-MaxEchoesListed:]
+		}
+		totalEchoes++
+	}
+	g.GatesCleared++
+	g.BossLevel++
+	g.Damage = 0
+	totalGates++
+	return " [SYSTEM] GATE CLEARED! Echo extracted: " + echo + ". Every member +" + strconv.Itoa(GateClearXP) + " XP."
+}
+
+// AbandonQuest removes one of your open quests with no reward.
+func AbandonQuest(cur realm, questID int) string {
+	h := mustHunter(callerOf(cur))
+	q := mustQuest(questID)
+	if q.Owner != h.Addr {
+		panic("[SYSTEM] This is not your quest.")
+	}
+	if q.Status != QuestOpen {
+		panic("[SYSTEM] Quest is not open.")
+	}
+	q.Status = QuestAbandoned
+	h.OpenQuests = removeInt(h.OpenQuests, q.ID)
+	return "[SYSTEM] Quest abandoned."
+}
+
+// WitnessQuest lets a Guild member vouch for a completed quest.
+// Each member can witness a given quest once. Owner gets +5 XP.
+// This is social proof, not verification.
+func WitnessQuest(cur realm, questID int) string {
+	w := mustHunter(callerOf(cur))
+	q := mustQuest(questID)
+	if q.Status != QuestDone {
+		panic("[SYSTEM] Only completed quests can be witnessed.")
+	}
+	if q.Owner == w.Addr {
+		panic("[SYSTEM] You cannot witness your own quest.")
+	}
+	owner := mustHunter(q.Owner)
+	if w.GuildID == 0 || w.GuildID != owner.GuildID {
+		panic("[SYSTEM] You must be in the same Guild as the quest owner.")
+	}
+	for _, a := range q.Witnesses {
+		if a == w.Addr {
+			panic("[SYSTEM] You already witnessed this quest.")
+		}
+	}
+	q.Witnesses = append(q.Witnesses, w.Addr)
+	owner.XP += WitnessXP
+	owner.WitnessesGot++
+	return "[SYSTEM] Witness recorded. " + owner.Name + " +" + strconv.Itoa(WitnessXP) + " XP."
+}
+
+// ClaimDailyReward pays the Daily Quest reward once you complete 3 quests
+// in the current UTC day: +30 XP and +1 to all 5 stats.
+func ClaimDailyReward(cur realm) string {
