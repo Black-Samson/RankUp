@@ -1,6 +1,8 @@
 package rankup
 
 import (
+	"encoding/base64"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -8,10 +10,15 @@ import (
 	"gno.land/p/nt/markdown/sanitize/v0"
 )
 
+// ---------- routing ----------
+
 // baseFor returns a relative link to this realm's page that works at any
 // deploy path: gnoweb serves sub-pages as /r/<ns>/rankup:<path>, so each "/"
-// in the render path adds one directory level.
+// in the render path (before any "?") adds one directory level.
 func baseFor(path string) string {
+	if i := strings.Index(path, "?"); i >= 0 {
+		path = path[:i]
+	}
 	depth := strings.Count(path, "/")
 	if depth == 0 {
 		return "./rankup"
@@ -19,9 +26,7 @@ func baseFor(path string) string {
 	return strings.Repeat("../", depth) + "rankup"
 }
 
-const boxWidth = 40 // inner width of System windows
-
-// Render shows the RankUp System windows on gnoweb. It never writes state.
+// Render shows the RankUp pages on gnoweb. It never writes state.
 func Render(path string) string {
 	path = strings.Trim(path, "/")
 	base := baseFor(path)
@@ -30,6 +35,16 @@ func Render(path string) string {
 		return renderHome(base)
 	case path == "help":
 		return renderHelp(base)
+	case strings.HasPrefix(path, "hunter?"):
+		q, err := url.ParseQuery(strings.TrimPrefix(path, "hunter?"))
+		if err != nil {
+			return renderError("Hunter not found. They may not have awakened yet.", base)
+		}
+		h := getHunter(address(strings.TrimSpace(q.Get("addr"))))
+		if h == nil {
+			return renderError("Hunter not found. They may not have awakened yet.", base)
+		}
+		return renderHunter(h, base)
 	case strings.HasPrefix(path, "hunter/"):
 		h := getHunter(address(strings.TrimPrefix(path, "hunter/")))
 		if h == nil {
@@ -50,60 +65,11 @@ func Render(path string) string {
 	return renderError("Gate not found.", base)
 }
 
-// ---------- drawing helpers ----------
-
-func runeLen(s string) int { return len([]rune(s)) }
-
-func padRight(s string, w int) string {
-	n := runeLen(s)
-	if n > w {
-		r := []rune(s)
-		return string(r[:w])
-	}
-	return s + strings.Repeat(" ", w-n)
-}
-
-// box draws a System window. Only fixed text and validated names
-// (letters, digits, space, - _ .) are ever placed inside it.
-func box(title string, lines []string) string {
-	top := "╔" + strings.Repeat("═", boxWidth+2) + "╗\n"
-	mid := "╠" + strings.Repeat("═", boxWidth+2) + "╣\n"
-	bot := "╚" + strings.Repeat("═", boxWidth+2) + "╝\n"
-	out := "```\n" + top
-	out += "║ " + padRight(center(title, boxWidth), boxWidth) + " ║\n"
-	out += mid
-	for _, l := range lines {
-		out += "║ " + padRight(l, boxWidth) + " ║\n"
-	}
-	out += bot + "```\n"
-	return out
-}
-
-func center(s string, w int) string {
-	n := runeLen(s)
-	if n >= w {
-		return s
-	}
-	left := (w - n) / 2
-	return strings.Repeat(" ", left) + s
-}
-
-// bar draws a progress bar like [██████░░░░].
-func bar(cur, max, width int) string {
-	if max <= 0 {
-		max = 1
-	}
-	if cur < 0 {
-		cur = 0
-	}
-	if cur > max {
-		cur = max
-	}
-	filled := cur * width / max
-	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", width-filled) + "]"
-}
+// ---------- small helpers ----------
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func runeLen(s string) int { return len([]rune(s)) }
 
 func link(text, url string) string { return "[" + text + "](" + url + ")" }
 
@@ -123,76 +89,479 @@ func shortAddr(a address) string {
 	return s
 }
 
-func renderError(msg, base string) string {
-	return "# ⚠️ RankUp\n\n" + box("[ SYSTEM ] ERROR", []string{msg}) +
-		"\n" + link("← Return to the Hunter Association", base) + "\n"
+func stars(d int) string { return strings.Repeat("★", d) + strings.Repeat("☆", 3-d) }
+
+func proofCell(p string) string {
+	if p == "" {
+		return "—"
+	}
+	return sanitize.TableCell(p)
 }
 
-// ---------- home ----------
+// optionLabel keeps only letters, digits and spaces so free text is safe
+// inside a form attribute.
+func optionLabel(s string, max int) string {
+	out := []rune{}
+	for _, c := range s {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' {
+			out = append(out, c)
+		}
+	}
+	if len(out) > max {
+		out = out[:max]
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ---------- SVG cards ----------
+
+const (
+	cBg     = "#0B1020"
+	cPanel  = "#121A33"
+	cLine   = "#1E293B"
+	cCyan   = "#38BDF8"
+	cViolet = "#A78BFA"
+	cWhite  = "#F8FAFC"
+	cGrey   = "#94A3B8"
+	cSoft   = "#CBD5E1"
+	cRose   = "#FB7185"
+	cGold   = "#FBBF24"
+	fSans   = "font-family='Segoe UI,Helvetica,Arial,sans-serif'"
+	fMono   = "font-family='Consolas,Menlo,monospace'"
+)
+
+func rankColor(r string) string {
+	switch r {
+	case "D":
+		return "#4ADE80"
+	case "C":
+		return cCyan
+	case "B":
+		return cViolet
+	case "A":
+		return cGold
+	case "S":
+		return cRose
+	}
+	return cGrey
+}
+
+// esc escapes text for SVG. Names are already restricted, this is defence in depth.
+func esc(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	s = strings.ReplaceAll(s, "'", "&#39;")
+	return strings.ReplaceAll(s, "\"", "&quot;")
+}
+
+func svgImage(alt string, w, h int, body string) string {
+	svg := "<svg xmlns='http://www.w3.org/2000/svg' width='" + itoa(w) + "' height='" + itoa(h) +
+		"' viewBox='0 0 " + itoa(w) + " " + itoa(h) + "'>" + body + "</svg>"
+	return "![" + alt + "](data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg)) + ")\n"
+}
+
+func svgText(x, y, size int, fill, font, weight, anchor, text string) string {
+	return "<text x='" + itoa(x) + "' y='" + itoa(y) + "' font-size='" + itoa(size) + "' fill='" + fill +
+		"' " + font + " font-weight='" + weight + "' text-anchor='" + anchor + "'>" + esc(text) + "</text>"
+}
+
+func svgBar(x, y, w, h, cur, max int, fill string) string {
+	if max <= 0 {
+		max = 1
+	}
+	if cur < 0 {
+		cur = 0
+	}
+	if cur > max {
+		cur = max
+	}
+	fw := cur * w / max
+	out := "<rect x='" + itoa(x) + "' y='" + itoa(y) + "' width='" + itoa(w) + "' height='" + itoa(h) +
+		"' rx='" + itoa(h/2) + "' fill='" + cLine + "'/>"
+	if fw > 0 {
+		out += "<rect x='" + itoa(x) + "' y='" + itoa(y) + "' width='" + itoa(fw) + "' height='" + itoa(h) +
+			"' rx='" + itoa(h/2) + "' fill='" + fill + "'/>"
+	}
+	return out
+}
+
+// logoMark draws the RankUp mark (gate hexagon + two rising chevrons) in a 120x120 box.
+func logoMark(x, y int, scale string) string {
+	return "<g transform='translate(" + itoa(x) + " " + itoa(y) + ") scale(" + scale + ")'>" +
+		"<polygon points='60,6 107,33 107,87 60,114 13,87 13,33' fill='" + cPanel + "' stroke='" + cCyan + "' stroke-width='6' stroke-linejoin='round'/>" +
+		"<polyline points='34,82 60,60 86,82' fill='none' stroke='" + cViolet + "' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'/>" +
+		"<polyline points='34,60 60,38 86,60' fill='none' stroke='" + cCyan + "' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'/></g>"
+}
+
+func cardFrame(w, h int, stroke string) string {
+	return "<rect x='1' y='1' width='" + itoa(w-2) + "' height='" + itoa(h-2) + "' rx='20' fill='" + cBg +
+		"' stroke='" + stroke + "' stroke-width='2'/>"
+}
+
+func heroCard() string {
+	w, h := 880, 230
+	b := cardFrame(w, h, cLine)
+	b += svgText(32, 42, 13, cGrey, fMono, "500", "start", "[ SYSTEM ] NOTICE")
+	b += logoMark(32, 58, "1.25")
+	b += "<text x='210' y='128' font-size='66' " + fSans + " font-weight='800' fill='" + cWhite + "'>Rank<tspan fill='" + cCyan + "'>Up</tspan></text>"
+	b += svgText(213, 158, 14, cGrey, fMono, "500", "start", "THE HUNTER SYSTEM · ON GNO.LAND")
+	b += svgText(213, 196, 17, cSoft, fSans, "500", "start", "Complete your daily quests. Clear the Gate. Rise to S-Rank.")
+	for i, r := range gateRanks {
+		x := 592 + i*46
+		c := rankColor(r)
+		fill := cBg
+		tc := c
+		if r == "S" {
+			fill, tc = c, cBg
+		}
+		b += "<rect x='" + itoa(x) + "' y='30' width='38' height='38' rx='9' fill='" + fill + "' stroke='" + c + "' stroke-width='2'/>"
+		b += svgText(x+19, 56, 18, tc, fSans, "700", "middle", r)
+	}
+	return svgImage("RankUp — The Hunter System", w, h, b)
+}
+
+func statusCard(h *Hunter) string {
+	w, ht := 880, 300
+	rank := h.Rank()
+	rc := rankColor(rank)
+	lv := h.Level()
+	need := XPForLevel(lv+1) - XPForLevel(lv)
+	got := h.XP - XPForLevel(lv)
+
+	b := cardFrame(w, ht, cLine)
+	b += svgText(32, 40, 13, cGrey, fMono, "500", "start", "[ SYSTEM ] STATUS")
+	// rank emblem
+	b += "<polygon points='120,74 187,113 187,191 120,230 53,191 53,113' fill='" + cPanel + "' stroke='" + rc + "' stroke-width='5' stroke-linejoin='round'/>"
+	b += svgText(120, 177, 72, rc, fSans, "800", "middle", rank)
+	b += svgText(120, 266, 13, cGrey, fMono, "500", "middle", "RANK")
+	// identity
+	b += svgText(230, 104, 34, cWhite, fSans, "700", "start", h.Name)
+	b += svgText(230, 134, 16, cSoft, fSans, "500", "start", classNames[h.Class]+" · "+h.Title())
+	b += svgText(230, 182, 22, cCyan, fSans, "700", "start", "LEVEL "+itoa(lv))
+	b += svgBar(230, 196, 300, 14, got, need, rc)
+	b += svgText(230, 232, 14, cGrey, fMono, "500", "start", itoa(got)+" / "+itoa(need)+" XP to level "+itoa(lv+1))
+	b += svgText(230, 272, 14, cSoft, fMono, "500", "start",
+		"STREAK "+itoa(h.Streak)+"  ·  BEST "+itoa(h.BestStreak)+"  ·  QUESTS "+itoa(h.QuestsDone)+"  ·  ECHOES "+itoa(h.EchoCount))
+	// stats
+	max := 30
+	for _, v := range h.Stats {
+		if v > max {
+			max = v
+		}
+	}
+	for i := 0; i < numStats; i++ {
+		y := 88 + i*38
+		b += svgText(588, y+11, 15, cSoft, fMono, "700", "start", statNames[i])
+		b += svgBar(636, y, 190, 12, h.Stats[i], max, cViolet)
+		b += svgText(848, y+11, 15, cWhite, fMono, "700", "end", itoa(h.Stats[i]))
+	}
+	return svgImage(h.Name+" status: "+rank+"-Rank, level "+itoa(lv), w, ht, b)
+}
+
+func gateCard(g *Guild) string {
+	w, ht := 880, 220
+	hp := g.BossHP()
+	left := hp - g.Damage
+	b := cardFrame(w, ht, "#7F1D1D")
+	b += svgText(32, 40, 13, cRose, fMono, "500", "start", "[ SYSTEM ] "+g.GateRank()+"-RANK GATE")
+	// boss emblem
+	b += "<circle cx='110' cy='128' r='62' fill='#2A0F1A' stroke='" + cRose + "' stroke-width='4'/>"
+	b += "<polygon points='76,112 104,124 80,132' fill='" + cRose + "'/><polygon points='144,112 116,124 140,132' fill='" + cRose + "'/>"
+	b += "<path d='M84 156 Q110 142 136 156' fill='none' stroke='" + cRose + "' stroke-width='4' stroke-linecap='round'/>"
+	b += svgText(200, 96, 30, cWhite, fSans, "700", "start", g.BossName())
+	b += svgText(200, 124, 15, cSoft, fSans, "500", "start",
+		"Boss level "+itoa(g.BossLevel)+"  ·  Gates cleared "+itoa(g.GatesCleared)+"  ·  "+itoa(len(g.Members))+"/"+itoa(MaxGuildMembers)+" Hunters")
+	b += svgBar(200, 142, 640, 20, left, hp, cRose)
+	b += svgText(200, 192, 15, cGrey, fMono, "500", "start", "HP "+itoa(left)+" / "+itoa(hp)+"  ·  every quest a member clears hits the boss")
+	return svgImage(g.BossName()+": "+itoa(left)+" of "+itoa(hp)+" HP", w, ht, b)
+}
+
+// ---------- forms ----------
+
+func classOptions() string {
+	out := ""
+	for i := 0; i < numClasses; i++ {
+		st := classAffinity[i]
+		v := classNames[i] + " - " + statNames[st] + ", " + statHints[st]
+		out += "  <gno-select name=\"class\" value=\"" + v + "\""
+		if i == 0 {
+			out += " description=\"Class (bonus damage on its stat)\""
+		}
+		out += " />\n"
+	}
+	return out
+}
+
+func awakenForm() string {
+	return "<gno-form exec=\"Awaken\">\n" +
+		"  <gno-input name=\"name\" placeholder=\"Hunter name (3-24 letters, numbers, spaces)\" description=\"Hunter name\" required=\"true\" />\n" +
+		classOptions() +
+		"</gno-form>\n"
+}
+
+func addQuestForm() string {
+	out := "<gno-form exec=\"AddQuest\">\n" +
+		"  <gno-input name=\"title\" placeholder=\"A real task, e.g. Study Gno for 1 hour\" description=\"New quest\" required=\"true\" />\n" +
+		"  <gno-select name=\"difficulty\" value=\"Easy (10 XP)\" description=\"Difficulty\" />\n" +
+		"  <gno-select name=\"difficulty\" value=\"Medium (25 XP)\" />\n" +
+		"  <gno-select name=\"difficulty\" value=\"Hard (50 XP)\" />\n"
+	for i := 0; i < numStats; i++ {
+		out += "  <gno-select name=\"stat\" value=\"" + statNames[i] + " - " + statHints[i] + "\""
+		if i == 0 {
+			out += " description=\"Stat it trains\""
+		}
+		out += " />\n"
+	}
+	return out + "</gno-form>\n"
+}
+
+func completeForm(h *Hunter) string {
+	out := "<gno-form exec=\"CompleteQuest\">\n"
+	first := true
+	for _, id := range h.OpenQuests {
+		q := getQuest(id)
+		if q == nil {
+			continue
+		}
+		out += "  <gno-select name=\"quest\" value=\"#" + itoa(q.ID) + " " + optionLabel(q.Title, 32) + "\""
+		if first {
+			out += " description=\"Quest to complete\""
+			first = false
+		}
+		out += " />\n"
+	}
+	out += "  <gno-input name=\"proof\" placeholder=\"Optional proof note, max 140 characters\" description=\"Proof note\" />\n"
+	return out + "</gno-form>\n"
+}
+
+func createGuildForm() string {
+	return "<gno-form exec=\"CreateGuild\">\n" +
+		"  <gno-input name=\"name\" placeholder=\"Guild name (3-32 letters, numbers, spaces)\" description=\"Found a Guild\" required=\"true\" />\n" +
+		"</gno-form>\n"
+}
+
+func findHunterForm() string {
+	return "<gno-form path=\"hunter\">\n" +
+		"  <gno-input name=\"addr\" placeholder=\"g1... wallet address\" description=\"Open a Hunter page\" required=\"true\" />\n" +
+		"</gno-form>\n"
+}
+
+// ---------- pages ----------
+
+func renderError(msg, base string) string {
+	return "# RankUp\n\n> [!WARNING]\n> **[SYSTEM]** " + msg + "\n\n" + link("← Back to RankUp", base) + "\n"
+}
 
 func renderHome(base string) string {
-	out := "# ⚔️ RankUp — The Hunter System\n\n"
-	out += box("[ SYSTEM ] NOTICE", []string{
-		"You have awakened as an E-Rank Hunter.",
-		"",
-		"Complete your daily quests.",
-		"Clear the Gate.",
-		"Rise to S-Rank.",
-	})
-	out += "\n> Your real-life to-do list, run by an anime-inspired Hunter System. " +
-		"Every task you finish is a quest: gain XP and stats, keep your streak, " +
-		"and team up in a Guild to defeat Gate bosses like the *Procrastination Ogre*. " +
-		"No website — this page *is* the app.\n\n"
+	out := heroCard()
+	out += "\n**Your real-life to-do list, run by an anime-inspired Hunter System.** " +
+		"Every task you finish is a quest: gain XP and stats, keep your streak, and team up in a Guild " +
+		"to defeat Gate bosses like the *Procrastination Ogre*. No website: this page is the app.\n\n"
 
-	out += "## 📊 World Status\n\n"
-	out += "| Hunters | Guilds | Quests done | Gates cleared | Echoes extracted |\n"
-	out += "|:-:|:-:|:-:|:-:|:-:|\n"
-	out += "| " + itoa(hunters.Size()) + " | " + itoa(guilds.Size()) + " | " + itoa(totalCompleted) +
-		" | " + itoa(totalGates) + " | " + itoa(totalEchoes) + " |\n\n"
+	out += "<gno-columns>\n### " + itoa(hunters.Size()) + "\nHunters\n<gno-columns-sep>\n### " + itoa(totalCompleted) +
+		"\nQuests cleared\n<gno-columns-sep>\n### " + itoa(guilds.Size()) + "\nGuilds\n<gno-columns-sep>\n### " +
+		itoa(totalGates) + "\nGates cleared\n</gno-columns>\n\n"
 
-	out += "## 🗡️ Start your journey\n\n"
-	out += "1. " + link("⚡ **Awaken**", txlink.Call("Awaken", "name", "", "class", "")) +
-		" — pick a name and a class: `0` Fighter (STR) · `1` Mage (INT) · `2` Assassin (AGI) · `3` Healer (VIT) · `4` Ranger (SEN)\n"
-	out += "2. " + link("📜 **Add a quest**", txlink.Call("AddQuest", "title", "", "difficulty", "", "stat", "")) +
-		" — any real task. Difficulty `1`/`2`/`3`, stat `0`-`4`\n"
-	out += "3. ✅ **Complete it** from your Hunter page — XP, stats and streak go up\n"
-	out += "4. " + link("🛡️ **Create a Guild**", txlink.Call("CreateGuild", "name", "")) + " or " +
-		link("**join one**", txlink.Call("JoinGuild", "guildID", "")) +
-		" — your quests now damage the Gate boss\n"
-	out += "5. " + link("🎁 **Claim the Daily Quest**", txlink.Call("ClaimDailyReward")) +
-		" after 3 quests in a day\n\n"
-	out += "Find your Hunter page: add `:hunter/<your-g1-address>` to this page's URL · Full rules: " + link("help", base+":help") + "\n\n"
+	out += "## ⚡ Awaken\n\nPick a name and a class. Your class gets **+5 damage** on quests that train its stat.\n\n"
+	out += awakenForm() + "\n"
+	out += "Already awakened? Open your Hunter page to add and complete quests:\n\n" + findHunterForm() + "\n"
 
 	out += "## 🏆 Top Hunters\n\n"
 	top := topHunters(10)
 	if len(top) == 0 {
 		out += "*No Hunters yet. The System is waiting for you.*\n\n"
 	} else {
-		out += "| # | Hunter | Class | Lv | Rank | XP | Streak | Title |\n"
-		out += "|:-:|---|---|:-:|:-:|--:|:-:|---|\n"
+		out += "| # | Hunter | Rank | Lv | XP | Streak | Title |\n|:-:|---|:-:|:-:|--:|:-:|---|\n"
 		for i, h := range top {
-			out += "| " + itoa(i+1) + " | " + hunterLink(h, base) + " | " + classNames[h.Class] + " | " +
-				itoa(h.Level()) + " | " + h.Rank() + " | " + itoa(h.XP) + " | 🔥" + itoa(h.Streak) +
-				" | " + h.Title() + " |\n"
+			out += "| " + itoa(i+1) + " | " + hunterLink(h, base) + " · " + classNames[h.Class] + " | **" + h.Rank() + "** | " +
+				itoa(h.Level()) + " | " + itoa(h.XP) + " | 🔥 " + itoa(h.Streak) + " | " + h.Title() + " |\n"
 		}
 		out += "\n"
 	}
 
-	out += "## 🛡️ Top Guilds\n\n"
+	out += "## 🛡️ Guilds\n\n"
 	gtop := topGuilds(10)
 	if len(gtop) == 0 {
-		out += "*No Guilds yet. " + link("Found the first one", txlink.Call("CreateGuild", "name", "")) + ".*\n"
+		out += "*No Guilds yet. Found the first one.*\n\n"
 	} else {
-		out += "| # | Guild | Members | Gates cleared | Current Gate | Total damage |\n"
-		out += "|:-:|---|:-:|:-:|---|--:|\n"
+		out += "| # | Guild | Hunters | Current Gate | Gates cleared |\n|:-:|---|:-:|---|:-:|\n"
 		for i, g := range gtop {
 			out += "| " + itoa(i+1) + " | " + guildLink(g, base) + " | " + itoa(len(g.Members)) + "/" + itoa(MaxGuildMembers) +
-				" | " + itoa(g.GatesCleared) + " | " + g.GateRank() + "-Rank · " + g.BossName() +
-				" | " + itoa(g.TotalDamage) + " |\n"
+				" | " + g.GateRank() + "-Rank · " + g.BossName() + " (" + itoa(g.BossHP()-g.Damage) + " HP) | " + itoa(g.GatesCleared) + " |\n"
 		}
+		out += "\n"
 	}
+	out += createGuildForm() + "\n---\n\n" + link("📖 How to play", base+":help") + "\n"
 	return out
 }
+
+func renderHunter(h *Hunter, base string) string {
+	day := today()
+	todayCount := 0
+	if h.TodayDay == day {
+		todayCount = h.TodayCount
+	}
+	out := statusCard(h) + "\n"
+
+	// Daily Quest + Guild side by side
+	pips := strings.Repeat("● ", minInt(todayCount, DailyQuestTarget)) + strings.Repeat("○ ", DailyQuestTarget-minInt(todayCount, DailyQuestTarget))
+	out += "<gno-columns>\n"
+	switch {
+	case h.ClaimedDay == day:
+		out += "> [!SUCCESS]\n> **Daily Quest cleared** " + pips + "\n>\n> Reward claimed: +30 XP, all stats +1. Return tomorrow, Hunter.\n"
+	case todayCount >= DailyQuestTarget:
+		out += "> [!SUCCESS]\n> **Daily Quest complete!** " + pips + "\n>\n> " +
+			link("🎁 Claim +30 XP and +1 all stats", txlink.Call("ClaimDailyReward")) + "\n"
+	default:
+		out += "> [!TIP]\n> **Daily Quest** " + pips + "\n>\n> Clear " + itoa(DailyQuestTarget) +
+			" quests today (UTC) for +30 XP and +1 to all stats.\n"
+	}
+	out += "<gno-columns-sep>\n"
+	if h.GuildID == 0 {
+		out += "> [!NOTE]\n> **Solo Hunter.** Join or found a Guild so your quests hit a Gate boss. " +
+			link("See Guilds", base) + "\n"
+	} else if g := getGuild(h.GuildID); g != nil {
+		out += "> [!CAUTION]\n> **" + guildLink(g, base) + "** · " + g.GateRank() + "-Rank Gate\n>\n> " +
+			g.BossName() + ": **" + itoa(g.BossHP()-g.Damage) + " / " + itoa(g.BossHP()) + " HP**\n"
+	}
+	out += "</gno-columns>\n\n"
+
+	// Quest log
+	out += "## 📜 Quest Log (" + itoa(len(h.OpenQuests)) + "/" + itoa(MaxOpenQuests) + ")\n\n"
+	out += addQuestForm() + "\n"
+	if len(h.OpenQuests) == 0 {
+		out += "*No open quests. Add a real task above.*\n\n"
+	} else {
+		out += "| # | Quest | Difficulty | Stat | |\n|:-:|---|:-:|:-:|---|\n"
+		for _, id := range h.OpenQuests {
+			q := getQuest(id)
+			if q == nil {
+				continue
+			}
+			out += "| " + itoa(q.ID) + " | " + sanitize.TableCell(q.Title) + " | " + stars(q.Difficulty) + " | " + statNames[q.Stat] + " | " +
+				link("✅ Complete", txlink.Call("CompleteQuest", "quest", itoa(q.ID), "proof", "")) + " · " +
+				link("✖", txlink.Call("AbandonQuest", "questID", itoa(q.ID))) + " |\n"
+		}
+		out += "\n" + completeForm(h) + "\n"
+	}
+
+	// Recently cleared
+	out += "## ✅ Recently Cleared\n\n"
+	if len(h.RecentDone) == 0 {
+		out += "*Nothing cleared yet.*\n\n"
+	} else {
+		out += "| # | Quest | Stat | XP | Proof | 👁 |\n|:-:|---|:-:|--:|---|:-:|\n"
+		for i := len(h.RecentDone) - 1; i >= 0; i-- {
+			q := getQuest(h.RecentDone[i])
+			if q == nil {
+				continue
+			}
+			out += "| " + itoa(q.ID) + " | " + sanitize.TableCell(q.Title) + " | " + statNames[q.Stat] + " | +" + itoa(q.Damage) +
+				" | " + proofCell(q.Proof) + " | " + itoa(len(q.Witnesses)) + " |\n"
+		}
+		out += "\n"
+	}
+
+	// Echoes and titles
+	out += "<gno-columns>\n### 👻 Echoes (" + itoa(h.EchoCount) + ")\n\n"
+	if len(h.Echoes) == 0 {
+		out += "*Clear a Gate with your Guild to extract your first Echo.*\n"
+	} else {
+		for i := len(h.Echoes) - 1; i >= 0; i-- {
+			out += "- " + h.Echoes[i] + "\n"
+		}
+	}
+	out += "<gno-columns-sep>\n### 🏅 Titles\n\n"
+	for _, t := range h.Titles() {
+		out += "- " + t + "\n"
+	}
+	out += "</gno-columns>\n\n---\n\n" + link("← RankUp home", base) + " · " + link("How to play", base+":help") + "\n"
+	return out
+}
+
+func renderGuild(g *Guild, base string) string {
+	out := "# 🛡️ " + g.Name + "\n\n" + gateCard(g) + "\n"
+	out += "<gno-form exec=\"JoinGuild\">\n" +
+		"  <gno-input name=\"guildID\" type=\"number\" value=\"" + itoa(g.ID) + "\" readonly=\"true\" description=\"Join this Guild (" +
+		itoa(len(g.Members)) + "/" + itoa(MaxGuildMembers) + " Hunters)\" />\n</gno-form>\n\n"
+
+	out += "## 👥 Hunters\n\n"
+	if len(g.Members) == 0 {
+		out += "*This Guild is empty.*\n\n"
+	} else {
+		out += "| Hunter | Class | Rank | Lv | Streak | Echoes |\n|---|---|:-:|:-:|:-:|:-:|\n"
+		for _, m := range g.Members {
+			h := getHunter(m)
+			if h == nil {
+				continue
+			}
+			out += "| " + hunterLink(h, base) + " | " + classNames[h.Class] + " | **" + h.Rank() + "** | " + itoa(h.Level()) +
+				" | 🔥 " + itoa(h.Streak) + " | " + itoa(h.EchoCount) + " |\n"
+		}
+		out += "\n"
+	}
+
+	out += "## ⚔️ Latest Hits\n\n"
+	if len(g.Recent) == 0 {
+		out += "*No damage yet. Complete a quest to strike first.*\n\n"
+	} else {
+		out += "| Hunter | Quest | Damage | Proof | Witness |\n|---|---|--:|---|---|\n"
+		for i := len(g.Recent) - 1; i >= 0; i-- {
+			q := getQuest(g.Recent[i])
+			if q == nil {
+				continue
+			}
+			name := shortAddr(q.Owner)
+			if owner := getHunter(q.Owner); owner != nil {
+				name = hunterLink(owner, base)
+			}
+			out += "| " + name + " | " + sanitize.TableCell(q.Title) + " | " + itoa(q.Damage) + " | " + proofCell(q.Proof) + " | " +
+				link("👁 "+itoa(len(q.Witnesses)), txlink.Call("WitnessQuest", "questID", itoa(q.ID))) + " |\n"
+		}
+		out += "\n"
+	}
+	out += "---\n\n" + link("← RankUp home", base) + " · " + link("Leave this Guild", txlink.Call("LeaveGuild")) + "\n"
+	return out
+}
+
+func renderHelp(base string) string {
+	out := "# 📖 How to play RankUp\n\n> [!NOTE]\n> Turn real tasks into quests. Grow stronger every day. Quests are self-reported: RankUp is a tool for honest Hunters.\n\n"
+	out += "## Classes and stats\n\n| Class | Affinity stat (+5 damage) | Good for |\n|---|:-:|---|\n"
+	for c := 0; c < numClasses; c++ {
+		st := classAffinity[c]
+		out += "| " + classNames[c] + " | " + statNames[st] + " | " + statHints[st] + " |\n"
+	}
+	out += "\n## Quest damage = XP\n\n| Part | Value |\n|---|---|\n"
+	out += "| Easy / Medium / Hard | 10 / 25 / 50 |\n"
+	out += "| Quest stat matches your class | +5 |\n"
+	out += "| Echo power | +1 per Echo, max +10 |\n"
+	out += "| Streak bonus (first quest of the UTC day) | +2 per streak day, max +10 |\n"
+	out += "\nCompleting a quest also raises its stat by its difficulty.\n"
+	out += "\n## Levels and ranks\n\nTotal XP to reach level L = **50 × L × (L−1)**.\n\n"
+	out += "| Rank | E | D | C | B | A | S |\n|---|:-:|:-:|:-:|:-:|:-:|:-:|\n"
+	out += "| Level | 1 | 3 | 5 | 8 | 12 | 18 |\n"
+	out += "| Total XP | 0 | 300 | 1,000 | 2,800 | 6,600 | 15,300 |\n"
+	out += "\n## Daily Quest\n\nClear **3 quests** in one UTC day, then claim **+30 XP and +1 to all stats**. Missing a day only resets your streak.\n"
+	out += "\n## Guilds, Gates and Echoes\n\n"
+	out += "- A Guild has up to 8 Hunters. Every quest a member clears damages the Guild's Gate boss.\n"
+	out += "- Boss HP = **150 × boss level × max(2, Hunters)**. Gates cycle E → D → C → B → A → S, and bosses keep getting stronger.\n"
+	out += "- When the boss falls, **every member gets +25 XP and an Echo** named after it, e.g. *Echo of the Deadline Dragon*.\n"
+	out += "- Guild mates can **witness** each other's cleared quests (+5 XP to the owner, once per member per quest). Social proof, not verification.\n"
+	out += "\n## Fair-play limits\n\nMax 20 open quests · max 10 completions per UTC day · Daily Quest reward once per day.\n"
+	out += "\n## Commands (gnokey or the forms)\n\n| Function | Arguments |\n|---|---|\n"
+	out += "| `Awaken` | name, class (Fighter, Mage, Assassin, Healer, Ranger) |\n"
+	out += "| `AddQuest` | title, difficulty (Easy, Medium, Hard), stat (STR, INT, AGI, VIT, SEN) |\n"
+	out += "| `CompleteQuest` | quest ID, proof note |\n"
+	out += "| `AbandonQuest` | quest ID |\n"
+	out += "| `ClaimDailyReward` | — |\n"
+	out += "| `CreateGuild` / `JoinGuild` / `LeaveGuild` | name / guild ID / — |\n"
+	out += "| `WitnessQuest` | quest ID |\n"
+	out += "\n---\n\n" + link("← RankUp home", base) + "\n"
+	return out
+}
+
+// ---------- leaderboards ----------
 
 func topHunters(n int) []*Hunter {
 	var top []*Hunter
@@ -241,228 +610,4 @@ func topGuilds(n int) []*Guild {
 		return false
 	})
 	return top
-}
-
-// ---------- hunter ----------
-
-func statusLines(h *Hunter) []string {
-	lv := h.Level()
-	need := XPForLevel(lv+1) - XPForLevel(lv)
-	got := h.XP - XPForLevel(lv)
-	s := h.Stats
-	return []string{
-		"Hunter : " + h.Name,
-		"Class  : " + padRight(classNames[h.Class], 9) + " Rank : " + h.Rank(),
-		"Level  : " + itoa(lv),
-		"Title  : " + h.Title(),
-		"XP " + bar(got, need, 12) + " " + itoa(got) + "/" + itoa(need),
-		"",
-		"STR " + padRight(itoa(s[StatSTR]), 5) + " INT " + padRight(itoa(s[StatINT]), 5) + " AGI " + itoa(s[StatAGI]),
-		"VIT " + padRight(itoa(s[StatVIT]), 5) + " SEN " + padRight(itoa(s[StatSEN]), 5) + " Echoes " + itoa(h.EchoCount),
-		"",
-		"Streak " + padRight(itoa(h.Streak), 4) + " Best " + itoa(h.BestStreak) + "   Quests " + itoa(h.QuestsDone),
-	}
-}
-
-func renderHunter(h *Hunter, base string) string {
-	day := today()
-	todayCount := 0
-	if h.TodayDay == day {
-		todayCount = h.TodayCount
-	}
-	out := "# ⚔️ " + h.Name + " — " + h.Rank() + "-Rank Hunter\n\n"
-	out += box("[ SYSTEM ] STATUS", statusLines(h))
-
-	// Daily Quest window
-	dq := []string{
-		"Complete " + itoa(DailyQuestTarget) + " quests today (UTC).",
-		"Progress " + bar(minInt(todayCount, DailyQuestTarget), DailyQuestTarget, 9) + " " +
-			itoa(minInt(todayCount, DailyQuestTarget)) + "/" + itoa(DailyQuestTarget),
-		"Reward: +30 XP, all stats +1",
-	}
-	claimed := h.ClaimedDay == day
-	if claimed {
-		dq = append(dq, "Status: CLAIMED. Return tomorrow.")
-	} else if todayCount >= DailyQuestTarget {
-		dq = append(dq, "Status: COMPLETE! Claim your reward.")
-	} else {
-		dq = append(dq, "Status: In progress.")
-	}
-	out += "\n" + box("[ SYSTEM ] DAILY QUEST", dq)
-	if !claimed && todayCount >= DailyQuestTarget {
-		out += "\n👉 " + link("🎁 **Claim Daily Quest reward**", txlink.Call("ClaimDailyReward")) + "\n"
-	}
-
-	// Guild
-	out += "\n## 🛡️ Guild\n\n"
-	if h.GuildID == 0 {
-		out += "Solo Hunter — your quests deal no Gate damage. " +
-			link("Create a Guild", txlink.Call("CreateGuild", "name", "")) + " or " +
-			link("join one", txlink.Call("JoinGuild", "guildID", "")) + ".\n"
-	} else if g := getGuild(h.GuildID); g != nil {
-		out += guildLink(g, base) + " · Gate " + g.GateRank() + "-Rank · " + g.BossName() +
-			" " + bar(g.BossHP()-g.Damage, g.BossHP(), 10) + " " + itoa(g.BossHP()-g.Damage) + "/" + itoa(g.BossHP()) + " HP\n"
-	}
-
-	// Open quests
-	out += "\n## 📜 Quest Log (" + itoa(len(h.OpenQuests)) + "/" + itoa(MaxOpenQuests) + ")\n\n"
-	out += link("➕ Add a quest", txlink.Call("AddQuest", "title", "", "difficulty", "", "stat", "")) + "\n\n"
-	if len(h.OpenQuests) == 0 {
-		out += "*No open quests. The System awaits your next task.*\n"
-	} else {
-		out += "| ID | Quest | Difficulty | Stat | Action |\n|:-:|---|:-:|:-:|---|\n"
-		for _, id := range h.OpenQuests {
-			q := getQuest(id)
-			if q == nil {
-				continue
-			}
-			out += "| " + itoa(q.ID) + " | " + sanitize.TableCell(q.Title) + " | " + stars(q.Difficulty) +
-				" | " + statNames[q.Stat] + " | " +
-				link("✅ Complete", txlink.Call("CompleteQuest", "questID", itoa(q.ID), "proof", "")) + " · " +
-				link("✖ Abandon", txlink.Call("AbandonQuest", "questID", itoa(q.ID))) + " |\n"
-		}
-	}
-
-	// Recent completed
-	out += "\n## ✅ Recently Cleared\n\n"
-	if len(h.RecentDone) == 0 {
-		out += "*Nothing cleared yet.*\n"
-	} else {
-		out += "| ID | Quest | Stat | XP | Proof | Witnesses |\n|:-:|---|:-:|--:|---|:-:|\n"
-		for i := len(h.RecentDone) - 1; i >= 0; i-- {
-			q := getQuest(h.RecentDone[i])
-			if q == nil {
-				continue
-			}
-			out += "| " + itoa(q.ID) + " | " + sanitize.TableCell(q.Title) + " | " + statNames[q.Stat] +
-				" | +" + itoa(q.Damage) + " | " + proofCell(q.Proof) + " | 👁 " + itoa(len(q.Witnesses)) + " |\n"
-		}
-	}
-
-	// Echoes and titles
-	out += "\n## 👻 Echo Collection (" + itoa(h.EchoCount) + ")\n\n"
-	if len(h.Echoes) == 0 {
-		out += "*Clear a Gate with your Guild to extract your first Echo.*\n"
-	} else {
-		for i := len(h.Echoes) - 1; i >= 0; i-- {
-			out += "- " + h.Echoes[i] + "\n"
-		}
-	}
-	out += "\n## 🏅 Titles\n\n"
-	for _, t := range h.Titles() {
-		out += "`" + t + "` "
-	}
-	out += "\n\n---\n" + link("← Hunter Association", base) + " · " + link("Rules", base+":help") + "\n"
-	return out
-}
-
-func stars(d int) string { return strings.Repeat("★", d) + strings.Repeat("☆", 3-d) }
-
-func proofCell(p string) string {
-	if p == "" {
-		return "—"
-	}
-	return sanitize.TableCell(p)
-}
-
-// ---------- guild ----------
-
-func renderGuild(g *Guild, base string) string {
-	hp := g.BossHP()
-	left := hp - g.Damage
-	out := "# 🛡️ " + g.Name + "\n\n"
-	out += box("[ SYSTEM ] "+g.GateRank()+"-RANK GATE", []string{
-		"Boss : " + g.BossName(),
-		"Level: " + itoa(g.BossLevel) + "   Gates cleared: " + itoa(g.GatesCleared),
-		"HP " + bar(left, hp, 16) + " " + itoa(left) + "/" + itoa(hp),
-		"",
-		"Each quest a member clears hits it!",
-	})
-	out += "\n" + link("🤝 Join this Guild", txlink.Call("JoinGuild", "guildID", itoa(g.ID))) +
-		" (" + itoa(len(g.Members)) + "/" + itoa(MaxGuildMembers) + " members) · " +
-		link("Leave Guild", txlink.Call("LeaveGuild")) + "\n"
-
-	out += "\n## 👥 Members\n\n"
-	if len(g.Members) == 0 {
-		out += "*This Guild is empty.*\n"
-	} else {
-		out += "| Hunter | Class | Lv | Rank | Streak | Echoes |\n|---|---|:-:|:-:|:-:|:-:|\n"
-		for _, m := range g.Members {
-			h := getHunter(m)
-			if h == nil {
-				continue
-			}
-			out += "| " + hunterLink(h, base) + " | " + classNames[h.Class] + " | " + itoa(h.Level()) + " | " +
-				h.Rank() + " | 🔥" + itoa(h.Streak) + " | " + itoa(h.EchoCount) + " |\n"
-		}
-	}
-
-	out += "\n## ⚔️ Latest Hits\n\n"
-	if len(g.Recent) == 0 {
-		out += "*No damage yet. Complete a quest to strike first.*\n"
-	} else {
-		out += "| Hunter | Quest | Damage | Proof | Witness |\n|---|---|--:|---|---|\n"
-		for i := len(g.Recent) - 1; i >= 0; i-- {
-			q := getQuest(g.Recent[i])
-			if q == nil {
-				continue
-			}
-			owner := getHunter(q.Owner)
-			name := shortAddr(q.Owner)
-			if owner != nil {
-				name = hunterLink(owner, base)
-			}
-			out += "| " + name + " | " + sanitize.TableCell(q.Title) + " | " + itoa(q.Damage) + " | " +
-				proofCell(q.Proof) + " | " +
-				link("👁 "+itoa(len(q.Witnesses)), txlink.Call("WitnessQuest", "questID", itoa(q.ID))) + " |\n"
-		}
-	}
-	out += "\n---\n" + link("← Hunter Association", base) + " · " + link("Rules", base+":help") + "\n"
-	return out
-}
-
-// ---------- help ----------
-
-func renderHelp(base string) string {
-	out := "# 📖 RankUp — System Rules\n\n"
-	out += box("[ SYSTEM ] MANUAL", []string{
-		"Turn real tasks into quests.",
-		"Grow stronger every day.",
-	})
-	out += "\n## Classes and stats\n\n| Class | Affinity stat (+5 damage) | Good for |\n|---|:-:|---|\n"
-	for c := 0; c < numClasses; c++ {
-		st := classAffinity[c]
-		out += "| `" + itoa(c) + "` " + classNames[c] + " | " + statNames[st] + " | " + statHints[st] + " |\n"
-	}
-	out += "\n## Quest damage = XP\n\n| Part | Value |\n|---|---|\n"
-	out += "| Difficulty 1 / 2 / 3 | 10 / 25 / 50 |\n"
-	out += "| Quest stat matches your class | +5 |\n"
-	out += "| Echo power | +1 per Echo, max +10 |\n"
-	out += "| Streak bonus (first quest of the UTC day) | +2 per streak day, max +10 |\n"
-	out += "\nCompleting a quest also raises its stat by its difficulty.\n"
-	out += "\n## Levels and ranks\n\nTotal XP to reach level L = **50 × L × (L−1)**.\n\n"
-	out += "| Rank | E | D | C | B | A | S |\n|---|:-:|:-:|:-:|:-:|:-:|:-:|\n"
-	out += "| Level | 1 | 3 | 5 | 8 | 12 | 18 |\n"
-	out += "| Total XP | 0 | 300 | 1,000 | 2,800 | 6,600 | 15,300 |\n"
-	out += "\n## Daily Quest\n\nComplete **3 quests** in one UTC day, then " +
-		link("claim", txlink.Call("ClaimDailyReward")) + ": **+30 XP and +1 to all stats**. Missing a day only resets your streak.\n"
-	out += "\n## Guilds, Gates and Echoes\n\n"
-	out += "- A Guild has up to 8 Hunters. Every quest a member completes damages the Guild's Gate boss.\n"
-	out += "- Boss HP = **150 × boss level × max(2, members)**. Gates cycle E → D → C → B → A → S, and bosses keep getting stronger.\n"
-	out += "- When the boss falls, **every member gets +25 XP and an Echo** named after the boss (e.g. *Echo of the Deadline Dragon*).\n"
-	out += "- Guild mates can **witness** each other's completed quests (+5 XP to the owner, once per member per quest). It's social proof, not verification.\n"
-	out += "\n## Fair-play limits\n\n- Max 20 open quests · max 10 completions per UTC day · Daily Quest reward once per day\n"
-	out += "- Quests are self-reported: RankUp is a tool for honest Hunters.\n"
-	out += "\n## Commands\n\n| Action | Function |\n|---|---|\n"
-	out += "| " + link("Awaken", txlink.Call("Awaken", "name", "", "class", "")) + " | `Awaken(name, class)` |\n"
-	out += "| " + link("Add quest", txlink.Call("AddQuest", "title", "", "difficulty", "", "stat", "")) + " | `AddQuest(title, difficulty, stat)` |\n"
-	out += "| " + link("Complete quest", txlink.Call("CompleteQuest", "questID", "", "proof", "")) + " | `CompleteQuest(questID, proof)` |\n"
-	out += "| " + link("Abandon quest", txlink.Call("AbandonQuest", "questID", "")) + " | `AbandonQuest(questID)` |\n"
-	out += "| " + link("Claim Daily Quest", txlink.Call("ClaimDailyReward")) + " | `ClaimDailyReward()` |\n"
-	out += "| " + link("Create Guild", txlink.Call("CreateGuild", "name", "")) + " | `CreateGuild(name)` |\n"
-	out += "| " + link("Join Guild", txlink.Call("JoinGuild", "guildID", "")) + " | `JoinGuild(guildID)` |\n"
-	out += "| " + link("Leave Guild", txlink.Call("LeaveGuild")) + " | `LeaveGuild()` |\n"
-	out += "| " + link("Witness quest", txlink.Call("WitnessQuest", "questID", "")) + " | `WitnessQuest(questID)` |\n"
-	out += "\n---\n" + link("← Hunter Association", base) + "\n"
-	return out
 }
