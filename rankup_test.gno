@@ -526,6 +526,18 @@ func TestSVGSafe(t *testing.T) {
 	uassert.Equal(t, "abc", optionLabel("abcdef", 3))
 }
 
+func TestBase64AndQuery(t *testing.T) {
+	uassert.Equal(t, "", b64([]byte("")))
+	uassert.Equal(t, "Zg==", b64([]byte("f")))
+	uassert.Equal(t, "Zm8=", b64([]byte("fo")))
+	uassert.Equal(t, "Zm9v", b64([]byte("foo")))
+	uassert.Equal(t, "Zm9vYmFy", b64([]byte("foobar")))
+	uassert.Equal(t, "4pyF", b64([]byte("✅")))
+	uassert.Equal(t, "g1abc", queryAddr("addr=g1abc"))
+	uassert.Equal(t, "g1abc", queryAddr("x=1&addr=g1abc"))
+	uassert.Equal(t, "", queryAddr("x=1"))
+}
+
 func TestParsers(cur realm, t *testing.T) {
 	uassert.Equal(t, ClassMage, parseClass("Mage - INT, study / code"))
 	uassert.Equal(t, ClassRanger, parseClass("4"))

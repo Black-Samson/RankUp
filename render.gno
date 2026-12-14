@@ -1,8 +1,6 @@
 package rankup
 
 import (
-	"encoding/base64"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -36,11 +34,7 @@ func Render(path string) string {
 	case path == "help":
 		return renderHelp(base)
 	case strings.HasPrefix(path, "hunter?"):
-		q, err := url.ParseQuery(strings.TrimPrefix(path, "hunter?"))
-		if err != nil {
-			return renderError("Hunter not found. They may not have awakened yet.", base)
-		}
-		h := getHunter(address(strings.TrimSpace(q.Get("addr"))))
+		h := getHunter(address(queryAddr(strings.TrimPrefix(path, "hunter?"))))
 		if h == nil {
 			return renderError("Hunter not found. They may not have awakened yet.", base)
 		}
@@ -67,11 +61,51 @@ func Render(path string) string {
 
 // ---------- small helpers ----------
 
+// queryAddr reads the addr=... value from a query string. Addresses are
+// plain letters and digits, so no URL decoding is needed.
+func queryAddr(q string) string {
+	for _, part := range strings.Split(q, "&") {
+		if strings.HasPrefix(part, "addr=") {
+			return strings.TrimSpace(strings.TrimPrefix(part, "addr="))
+		}
+	}
+	return ""
+}
+
+const b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+// b64 is a small standard base64 encoder (with padding) for SVG data URIs.
+func b64(src []byte) string {
+	out := make([]byte, 0, (len(src)+2)/3*4)
+	for i := 0; i < len(src); i += 3 {
+		var n uint32
+		rem := len(src) - i
+		n = uint32(src[i]) << 16
+		if rem > 1 {
+			n |= uint32(src[i+1]) << 8
+		}
+		if rem > 2 {
+			n |= uint32(src[i+2])
+		}
+		out = append(out, b64chars[(n>>18)&63])
+		out = append(out, b64chars[(n>>12)&63])
+		if rem > 1 {
+			out = append(out, b64chars[(n>>6)&63])
+		} else {
+			out = append(out, '=')
+		}
+		if rem > 2 {
+			out = append(out, b64chars[n&63])
+		} else {
+			out = append(out, '=')
+		}
+	}
+	return string(out)
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
-func runeLen(s string) int { return len([]rune(s)) }
-
-func link(text, url string) string { return "[" + text + "](" + url + ")" }
+func link(text, target string) string { return "[" + text + "](" + target + ")" }
 
 func hunterLink(h *Hunter, base string) string {
 	return link(h.Name, base+":hunter/"+h.Addr.String())
@@ -100,15 +134,15 @@ func proofCell(p string) string {
 
 // optionLabel keeps only letters, digits and spaces so free text is safe
 // inside a form attribute.
-func optionLabel(s string, max int) string {
+func optionLabel(s string, limit int) string {
 	out := []rune{}
 	for _, c := range s {
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' {
 			out = append(out, c)
 		}
 	}
-	if len(out) > max {
-		out = out[:max]
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return strings.TrimSpace(string(out))
 }
@@ -158,7 +192,7 @@ func esc(s string) string {
 func svgImage(alt string, w, h int, body string) string {
 	svg := "<svg xmlns='http://www.w3.org/2000/svg' width='" + itoa(w) + "' height='" + itoa(h) +
 		"' viewBox='0 0 " + itoa(w) + " " + itoa(h) + "'>" + body + "</svg>"
-	return "![" + alt + "](data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg)) + ")\n"
+	return "![" + alt + "](data:image/svg+xml;base64," + b64([]byte(svg)) + ")\n"
 }
 
 func svgText(x, y, size int, fill, font, weight, anchor, text string) string {
@@ -166,17 +200,17 @@ func svgText(x, y, size int, fill, font, weight, anchor, text string) string {
 		"' " + font + " font-weight='" + weight + "' text-anchor='" + anchor + "'>" + esc(text) + "</text>"
 }
 
-func svgBar(x, y, w, h, cur, max int, fill string) string {
-	if max <= 0 {
-		max = 1
+func svgBar(x, y, w, h, cur, total int, fill string) string {
+	if total <= 0 {
+		total = 1
 	}
 	if cur < 0 {
 		cur = 0
 	}
-	if cur > max {
-		cur = max
+	if cur > total {
+		cur = total
 	}
-	fw := cur * w / max
+	fw := cur * w / total
 	out := "<rect x='" + itoa(x) + "' y='" + itoa(y) + "' width='" + itoa(w) + "' height='" + itoa(h) +
 		"' rx='" + itoa(h/2) + "' fill='" + cLine + "'/>"
 	if fw > 0 {
@@ -244,16 +278,16 @@ func statusCard(h *Hunter) string {
 	b += svgText(230, 272, 14, cSoft, fMono, "500", "start",
 		"STREAK "+itoa(h.Streak)+"  ·  BEST "+itoa(h.BestStreak)+"  ·  QUESTS "+itoa(h.QuestsDone)+"  ·  ECHOES "+itoa(h.EchoCount))
 	// stats
-	max := 30
-	for _, v := range h.Stats {
-		if v > max {
-			max = v
+	top := 30
+	for i := 0; i < numStats; i++ {
+		if h.Stats[i] > top {
+			top = h.Stats[i]
 		}
 	}
 	for i := 0; i < numStats; i++ {
 		y := 88 + i*38
 		b += svgText(588, y+11, 15, cSoft, fMono, "700", "start", statNames[i])
-		b += svgBar(636, y, 190, 12, h.Stats[i], max, cViolet)
+		b += svgBar(636, y, 190, 12, h.Stats[i], top, cViolet)
 		b += svgText(848, y+11, 15, cWhite, fMono, "700", "end", itoa(h.Stats[i]))
 	}
 	return svgImage(h.Name+" status: "+rank+"-Rank, level "+itoa(lv), w, ht, b)
