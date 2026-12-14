@@ -328,3 +328,63 @@ func (h *Hunter) Title() string {
 }
 
 // Titles returns every title the Hunter has earned, lowest first.
+func (h *Hunter) Titles() []string {
+	out := []string{"Fresh Awakener"}
+	if h.BestStreak >= 3 {
+		out = append(out, "Daily Grinder")
+	}
+	if h.GatesCleared >= 1 {
+		out = append(out, "Gate Crasher")
+	}
+	if h.EchoCount >= 3 {
+		out = append(out, "Echo Keeper")
+	}
+	if h.BestStreak >= 7 {
+		out = append(out, "Unbroken")
+	}
+	if h.Rank() == "S" {
+		out = append(out, "Sovereign of Discipline")
+	}
+	return out
+}
+
+// ---------- gates ----------
+
+// GateRank cycles E, D, C, B, A, S by gates already cleared.
+func (g *Guild) GateRank() string { return gateRanks[g.GatesCleared%len(gateRanks)] }
+
+func (g *Guild) BossName() string { return bossNames[g.GatesCleared%len(bossNames)] }
+
+// BossHP scales with boss level and guild size (min 2), so a solo
+// guild cannot clear a Gate in one afternoon: 150 x level x max(2, members).
+func (g *Guild) BossHP() int {
+	n := len(g.Members)
+	if n < 2 {
+		n = 2
+	}
+	return 150 * g.BossLevel * n
+}
+
+func (g *Guild) isMember(addr address) bool {
+	for _, m := range g.Members {
+		if m == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- public actions (transactions) ----------
+
+// Awaken registers the caller as an E-Rank Hunter.
+// name: 3-24 chars (letters, digits, space, - _ .).
+// class: 0=Fighter, 1=Mage, 2=Assassin, 3=Healer, 4=Ranger.
+func Awaken(cur realm, name string, class int) string {
+	caller := callerOf(cur)
+	if getHunter(caller) != nil {
+		panic("[SYSTEM] You have already awakened.")
+	}
+	if !validName(name, 3, 24) {
+		panic("[SYSTEM] Name must be 3-24 chars: letters, digits, space, - _ .")
+	}
+	if class < 0 || class >= numClasses {
