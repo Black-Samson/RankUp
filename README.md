@@ -15,7 +15,7 @@ leaderboards, and one-click action links that open your wallet.
 |---|---|
 | 🧪 Testnet (Onyx, `onyx-1`) | `TESTNET_LINK` |
 | 🌐 Mainnet (`gnoland-1`) | `MAINNET_LINK` |
-| 📦 Realm path | `gno.land/r/<deployer-address>/rankup` |
+| 📦 Realm path | `gno.land/r/g1e3fxkceuc297hdnzvfrn65jcdx6xfcylctjus4/rankup` |
 | 🎬 Demo video | `DEMO_LINK` |
 | ✅ Tests | 21 / 21 passing on the mainnet toolchain (`chain/mainnet`, v1.8.1) |
 
