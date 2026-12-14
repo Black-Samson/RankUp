@@ -134,3 +134,117 @@ var (
 	guilds      avl.Tree // padded guild ID -> *Guild
 	hunterOrder []address
 	guildCount  int
+	questCount  int
+
+	totalCompleted int
+	totalGates     int
+	totalEchoes    int
+)
+
+// ---------- helpers ----------
+
+func today() int64 {
+	return time.Now().Unix() / SecondsPerDay
+}
+
+func padID(id int) string {
+	s := strconv.Itoa(id)
+	for len(s) < 10 {
+		s = "0" + s
+	}
+	return s
+}
+
+func getHunter(addr address) *Hunter {
+	v := hunters.Get(addr.String())
+	if v == nil {
+		return nil
+	}
+	return v.(*Hunter)
+}
+
+func mustHunter(addr address) *Hunter {
+	h := getHunter(addr)
+	if h == nil {
+		panic("[SYSTEM] You have not awakened yet. Call Awaken first.")
+	}
+	return h
+}
+
+func getQuest(id int) *Quest {
+	v := quests.Get(padID(id))
+	if v == nil {
+		return nil
+	}
+	return v.(*Quest)
+}
+
+func mustQuest(id int) *Quest {
+	q := getQuest(id)
+	if q == nil {
+		panic("[SYSTEM] Quest not found.")
+	}
+	return q
+}
+
+func getGuild(id int) *Guild {
+	v := guilds.Get(padID(id))
+	if v == nil {
+		return nil
+	}
+	return v.(*Guild)
+}
+
+func mustGuild(id int) *Guild {
+	g := getGuild(id)
+	if g == nil {
+		panic("[SYSTEM] Guild not found.")
+	}
+	return g
+}
+
+// validName allows letters, digits, spaces, '-', '_' and '.'.
+// Keeping names simple means they are always safe to show on gnoweb.
+func validName(s string, min, max int) bool {
+	if len(s) < min || len(s) > max {
+		return false
+	}
+	if strings.TrimSpace(s) != s {
+		return false
+	}
+	for _, c := range s {
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_' || c == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// validText checks free text length and rejects control characters.
+func validText(s string, min, max int) bool {
+	if len(s) < min || len(s) > max {
+		return false
+	}
+	for _, c := range s {
+		if c < 32 || c == 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func removeInt(list []int, v int) []int {
+	out := make([]int, 0, len(list))
+	for _, x := range list {
+		if x != v {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func pushRecent(list []int, v int, max int) []int {
+	list = append(list, v)
+	if len(list) > max {
