@@ -17,7 +17,7 @@ gnoweb forms that call the realm directly, columns, alerts, leaderboards and one
 | 🌐 Mainnet (`gnoland-1`) | `MAINNET_LINK` |
 | 📦 Realm path | `gno.land/r/g1e3fxkceuc297hdnzvfrn65jcdx6xfcylctjus4/rankup` |
 | 🎬 Demo video | `DEMO_LINK` |
-| ✅ Tests | 22 / 22 passing on the mainnet toolchain (`chain/mainnet`, v1.8.1) |
+| ✅ Tests | 23 / 23 passing on Gno v1.8.1 and v1.9.0-rc.2 (Onyx) |
 
 ---
 

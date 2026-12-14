@@ -200,17 +200,17 @@ func svgText(x, y, size int, fill, font, weight, anchor, text string) string {
 		"' " + font + " font-weight='" + weight + "' text-anchor='" + anchor + "'>" + esc(text) + "</text>"
 }
 
-func svgBar(x, y, w, h, cur, total int, fill string) string {
+func svgBar(x, y, w, h, val, total int, fill string) string {
 	if total <= 0 {
 		total = 1
 	}
-	if cur < 0 {
-		cur = 0
+	if val < 0 {
+		val = 0
 	}
-	if cur > total {
-		cur = total
+	if val > total {
+		val = total
 	}
-	fw := cur * w / total
+	fw := val * w / total
 	out := "<rect x='" + itoa(x) + "' y='" + itoa(y) + "' width='" + itoa(w) + "' height='" + itoa(h) +
 		"' rx='" + itoa(h/2) + "' fill='" + cLine + "'/>"
 	if fw > 0 {
