@@ -248,3 +248,83 @@ func removeInt(list []int, v int) []int {
 func pushRecent(list []int, v int, max int) []int {
 	list = append(list, v)
 	if len(list) > max {
+		list = list[len(list)-max:]
+	}
+	return list
+}
+
+// rollDay resets the per-day counter when a new UTC day starts.
+func (h *Hunter) rollDay(day int64) {
+	if h.TodayDay != day {
+		h.TodayDay = day
+		h.TodayCount = 0
+	}
+}
+
+// callerOf returns the direct caller of a crossing function, guarded by
+// cur.IsCurrent() as the Gno security guide recommends.
+func callerOf(cur realm) address {
+	if !cur.IsCurrent() {
+		panic("[SYSTEM] spoofed realm")
+	}
+	return cur.Previous().Address()
+}
+
+// ---------- level / rank / titles (derived, never stored) ----------
+
+// XPForLevel is the total XP needed to reach a level: 50 x L x (L-1).
+// Lv2 = 100, Lv3 = 300, Lv5 = 1,000, Lv8 = 2,800, Lv12 = 6,600, Lv18 = 15,300.
+func XPForLevel(level int) int {
+	if level <= 1 {
+		return 0
+	}
+	return 50 * level * (level - 1)
+}
+
+// LevelFromXP returns the level reached with the given total XP.
+func LevelFromXP(xp int) int {
+	level := 1
+	for XPForLevel(level+1) <= xp {
+		level++
+	}
+	return level
+}
+
+// RankForLevel maps level to Hunter Rank: E=Lv1, D=Lv3, C=Lv5, B=Lv8, A=Lv12, S=Lv18.
+func RankForLevel(level int) string {
+	switch {
+	case level >= 18:
+		return "S"
+	case level >= 12:
+		return "A"
+	case level >= 8:
+		return "B"
+	case level >= 5:
+		return "C"
+	case level >= 3:
+		return "D"
+	}
+	return "E"
+}
+
+func (h *Hunter) Level() int   { return LevelFromXP(h.XP) }
+func (h *Hunter) Rank() string { return RankForLevel(h.Level()) }
+
+// Title returns the highest title the Hunter has earned.
+func (h *Hunter) Title() string {
+	switch {
+	case h.Rank() == "S":
+		return "Sovereign of Discipline"
+	case h.BestStreak >= 7:
+		return "Unbroken"
+	case h.EchoCount >= 3:
+		return "Echo Keeper"
+	case h.GatesCleared >= 1:
+		return "Gate Crasher"
+	case h.BestStreak >= 3:
+		return "Daily Grinder"
+	}
+	return "Fresh Awakener"
+}
+
+// Titles returns every title the Hunter has earned, lowest first.
