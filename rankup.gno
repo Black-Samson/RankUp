@@ -598,3 +598,119 @@ func WitnessQuest(cur realm, questID int) string {
 // ClaimDailyReward pays the Daily Quest reward once you complete 3 quests
 // in the current UTC day: +30 XP and +1 to all 5 stats.
 func ClaimDailyReward(cur realm) string {
+	h := mustHunter(callerOf(cur))
+	day := today()
+	h.rollDay(day)
+	if h.ClaimedDay == day {
+		panic("[SYSTEM] Daily Quest reward already claimed today.")
+	}
+	if h.TodayCount < DailyQuestTarget {
+		panic("[SYSTEM] Daily Quest not complete: " + strconv.Itoa(h.TodayCount) + "/" + strconv.Itoa(DailyQuestTarget) + " quests today.")
+	}
+	levelBefore := h.Level()
+	h.ClaimedDay = day
+	h.XP += DailyRewardXP
+	for i := 0; i < numStats; i++ {
+		h.Stats[i]++
+	}
+	msg := "[SYSTEM] Daily Quest complete. Reward: +30 XP, all stats +1."
+	if h.Level() > levelBefore {
+		msg += " [SYSTEM] LEVEL UP! Level " + strconv.Itoa(h.Level()) + ". Rank: " + h.Rank() + "."
+	}
+	return msg
+}
+
+// CreateGuild founds a Guild (3-32 chars) and joins it. Returns the Guild ID.
+func CreateGuild(cur realm, name string) int {
+	h := mustHunter(callerOf(cur))
+	if h.GuildID != 0 {
+		panic("[SYSTEM] You are already in a Guild. Leave it first.")
+	}
+	if !validName(name, 3, 32) {
+		panic("[SYSTEM] Guild name must be 3-32 chars: letters, digits, space, - _ .")
+	}
+	guildCount++
+	g := &Guild{
+		ID:        guildCount,
+		Name:      name,
+		Founder:   h.Addr,
+		Members:   []address{h.Addr},
+		BossLevel: 1,
+	}
+	guilds.Set(padID(g.ID), g)
+	h.GuildID = g.ID
+	return g.ID
+}
+
+// JoinGuild joins an existing Guild with a free slot (max 8 members).
+func JoinGuild(cur realm, guildID int) string {
+	h := mustHunter(callerOf(cur))
+	if h.GuildID != 0 {
+		panic("[SYSTEM] You are already in a Guild. Leave it first.")
+	}
+	g := mustGuild(guildID)
+	if len(g.Members) >= MaxGuildMembers {
+		panic("[SYSTEM] Guild is full (8 members).")
+	}
+	g.Members = append(g.Members, h.Addr)
+	h.GuildID = g.ID
+	return "[SYSTEM] You joined " + g.Name + ". Gate: " + g.GateRank() + "-Rank, boss: " + g.BossName() + "."
+}
+
+// LeaveGuild leaves your current Guild. Your XP, stats and Echoes stay.
+func LeaveGuild(cur realm) string {
+	h := mustHunter(callerOf(cur))
+	if h.GuildID == 0 {
+		panic("[SYSTEM] You are not in a Guild.")
+	}
+	g := mustGuild(h.GuildID)
+	out := make([]address, 0, len(g.Members))
+	for _, m := range g.Members {
+		if m != h.Addr {
+			out = append(out, m)
+		}
+	}
+	g.Members = out
+	h.GuildID = 0
+	return "[SYSTEM] You left " + g.Name + "."
+}
+
+// ---------- getters (read-only) ----------
+
+// GetHunter returns a one-line summary of a Hunter, or "" if not awakened.
+func GetHunter(addr address) string {
+	h := getHunter(addr)
+	if h == nil {
+		return ""
+	}
+	return h.Name + " | " + classNames[h.Class] + " | Lv " + strconv.Itoa(h.Level()) +
+		" | " + h.Rank() + "-Rank | XP " + strconv.Itoa(h.XP) +
+		" | streak " + strconv.Itoa(h.Streak) + " | echoes " + strconv.Itoa(h.EchoCount) +
+		" | guild " + strconv.Itoa(h.GuildID)
+}
+
+// GetGuild returns a one-line summary of a Guild, or "" if not found.
+func GetGuild(id int) string {
+	g := getGuild(id)
+	if g == nil {
+		return ""
+	}
+	return g.Name + " | members " + strconv.Itoa(len(g.Members)) + " | gate " + g.GateRank() +
+		" | boss " + g.BossName() + " Lv " + strconv.Itoa(g.BossLevel) +
+		" | HP " + strconv.Itoa(g.BossHP()-g.Damage) + "/" + strconv.Itoa(g.BossHP()) +
+		" | gates cleared " + strconv.Itoa(g.GatesCleared)
+}
+
+// Stats returns global counters.
+func Stats() string {
+	return "hunters " + strconv.Itoa(hunters.Size()) + " | guilds " + strconv.Itoa(guilds.Size()) +
+		" | quests done " + strconv.Itoa(totalCompleted) + " | gates cleared " + strconv.Itoa(totalGates) +
+		" | echoes " + strconv.Itoa(totalEchoes)
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
