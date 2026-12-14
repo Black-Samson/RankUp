@@ -205,8 +205,8 @@ func mustGuild(id int) *Guild {
 
 // validName allows letters, digits, spaces, '-', '_' and '.'.
 // Keeping names simple means they are always safe to show on gnoweb.
-func validName(s string, min, max int) bool {
-	if len(s) < min || len(s) > max {
+func validName(s string, lo, hi int) bool {
+	if len(s) < lo || len(s) > hi {
 		return false
 	}
 	if strings.TrimSpace(s) != s {
@@ -223,8 +223,8 @@ func validName(s string, min, max int) bool {
 }
 
 // validText checks free text length and rejects control characters.
-func validText(s string, min, max int) bool {
-	if len(s) < min || len(s) > max {
+func validText(s string, lo, hi int) bool {
+	if len(s) < lo || len(s) > hi {
 		return false
 	}
 	for _, c := range s {
@@ -245,10 +245,10 @@ func removeInt(list []int, v int) []int {
 	return out
 }
 
-func pushRecent(list []int, v int, max int) []int {
+func pushRecent(list []int, v int, limit int) []int {
 	list = append(list, v)
-	if len(list) > max {
-		list = list[len(list)-max:]
+	if len(list) > limit {
+		list = list[len(list)-limit:]
 	}
 	return list
 }
